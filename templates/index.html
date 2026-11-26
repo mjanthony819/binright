@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BinRight - what bin does this go in?</title>
+<style>
+  :root { --bg:#14161a; --panel:#1d2026; --ink:#e8eaed; --mut:#9aa0a8; --lime:#c6f24e; --lime-dim:#9fc23c; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+  .wrap { max-width:620px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:1.6rem; margin:0 0 4px; }
+  h1 .b { color:var(--lime); }
+  .sub { color:var(--mut); margin:0 0 24px; }
+  .card { background:var(--panel); border:1px solid #2a2e36; border-radius:14px; padding:20px; margin-bottom:16px; }
+  .drop { border:2px dashed #3a3f49; border-radius:12px; padding:36px 16px; text-align:center; color:var(--mut); cursor:pointer; }
+  .drop:hover { border-color:var(--lime-dim); }
+  input[type=file] { display:none; }
+  button { background:var(--lime); color:#14161a; border:0; border-radius:10px; padding:12px 20px; font-weight:700; font-size:1rem; cursor:pointer; width:100%; }
+  button:disabled { background:#3a3f49; color:var(--mut); cursor:default; }
+  #preview { max-width:100%; border-radius:10px; margin:12px 0 0; display:none; }
+  .res-label { font-size:1.4rem; font-weight:800; color:var(--lime); text-transform:capitalize; }
+  .conf { color:var(--mut); }
+  .bar { height:8px; background:#2a2e36; border-radius:4px; overflow:hidden; margin:6px 0 12px; }
+  .bar > div { height:100%; background:var(--lime); }
+  .alt { display:flex; justify-content:space-between; color:var(--mut); font-size:.9rem; text-transform:capitalize; }
+  .warn { background:#2a2410; border:1px solid #6b5d1f; color:#e8d98a; border-radius:10px; padding:12px; font-size:.9rem; }
+  details { color:var(--mut); font-size:.9rem; }
+  details summary { cursor:pointer; color:var(--ink); }
+  table { width:100%; border-collapse:collapse; font-size:.85rem; margin-top:8px; }
+  td, th { padding:4px 6px; border-bottom:1px solid #2a2e36; text-align:left; }
+  footer { color:var(--mut); font-size:.8rem; margin-top:24px; }
+  #spinner { display:none; color:var(--lime); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Bin<span class="b">Right</span></h1>
+  <p class="sub">Snap a photo of an item. A trained model guesses the material; you get plain disposal guidance.</p>
+
+  <div class="card">
+    <label class="drop" for="photo" id="drop">
+      Tap to take or choose a photo<br><small>JPG or PNG, one item, plain background works best</small>
+    </label>
+    <input type="file" id="photo" accept="image/*">
+    <img id="preview" alt="your item">
+    <div style="height:12px"></div>
+    <button id="go" disabled>What bin?</button>
+    <div id="spinner">Checking…</div>
+  </div>
+
+  <div class="card" id="result" style="display:none">
+    <div class="res-label" id="rlabel"></div>
+    <div class="conf" id="rconf"></div>
+    <div class="bar"><div id="rbar" style="width:0%"></div></div>
+    <p id="rguidance"></p>
+    <div id="rabstain" class="warn" style="display:none"></div>
+    <div id="ralts"></div>
+    <p class="warn" style="margin-top:12px">Recycling rules vary by city. This is general guidance, not a local ruling - check your municipality's list.</p>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>How good is the model?</summary>
+      <p>Trained on the public TrashNet dataset (2,527 photos, 6 classes) with a frozen MobileNetV3-Small backbone and a trained classifier head. Numbers below are from a held-out test split the model never saw in training:</p>
+      <table>
+        <tr><th></th><th>precision</th><th>recall</th><th>f1</th></tr>
+        {% for c, r in metrics.report.items() if c not in ['accuracy','macro avg','weighted avg'] %}
+        <tr><td>{{c}}</td><td>{{'%.2f'|format(r['precision'])}}</td><td>{{'%.2f'|format(r['recall'])}}</td><td>{{'%.2f'|format(r['f1-score'])}}</td></tr>
+        {% endfor %}
+      </table>
+      <p>Overall test accuracy: <strong>{{'%.1f'|format(metrics.test_acc*100)}}%</strong> ({{metrics.split.test}} test photos). Studio-lit photos on plain backgrounds; real-world photos will do worse. Below {{threshold}} confidence BinRight says "not sure" instead of guessing.</p>
+    </details>
+  </div>
+
+  <footer>BinRight · model: MobileNetV3-Small + trained head · data: TrashNet (MIT) · built with AI assistance (disclosed)</footer>
+</div>
+<script>
+const photo = document.getElementById('photo'), go = document.getElementById('go'),
+      preview = document.getElementById('preview'), spin = document.getElementById('spinner');
+photo.addEventListener('change', () => {
+  if (photo.files[0]) { preview.src = URL.createObjectURL(photo.files[0]); preview.style.display='block'; go.disabled=false; }
+});
+go.addEventListener('click', async () => {
+  if (!photo.files[0]) return;
+  spin.style.display='block'; go.disabled=true;
+  const fd = new FormData(); fd.append('photo', photo.files[0]);
+  try {
+    const res = await fetch('/predict', {method:'POST', body:fd});
+    const r = await res.json();
+    if (r.error) { alert(r.error); return; }
+    document.getElementById('result').style.display='block';
+    document.getElementById('rlabel').textContent = r.abstained ? 'Not sure' : r.label;
+    document.getElementById('rconf').textContent = r.abstained
+      ? 'best guess: ' + r.label + ' at ' + Math.round(r.confidence*100) + '% - too low to call'
+      : Math.round(r.confidence*100) + '% confident';
+    document.getElementById('rbar').style.width = (r.confidence*100)+'%';
+    document.getElementById('rguidance').textContent = r.abstained
+      ? 'Try a closer, well-lit photo on a plain background. General guidance if it is ' + r.label + ': ' + r.guidance
+      : r.guidance;
+    document.getElementById('rabstain').style.display = r.abstained ? 'block':'none';
+    if (r.abstained) document.getElementById('rabstain').textContent = 'Confidence under the 60% bar, so this is a guess, not an answer.';
+    document.getElementById('ralts').innerHTML = r.top.map(t =>
+      '<div class="alt"><span>'+t.class+'</span><span>'+Math.round(t.prob*100)+'%</span></div>').join('');
+  } finally { spin.style.display='none'; go.disabled=false; }
+});
+</script>
+</body>
+</html>

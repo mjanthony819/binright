@@ -1,0 +1,4 @@
+dataset-resized/
+dataset-resized.zip
+__pycache__/
+*.pyc
